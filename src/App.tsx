@@ -1,6 +1,7 @@
 import { memo, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, ClipboardEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react'
 import { SlidePage } from './slides'
+import { ExportDialog } from './ExportDialog'
 import { loadDeck, useVisibleSlides } from './deck'
 import type { Deck } from './deck'
 import { examples, parseNotes, prompt, renderMarkdown } from './study-content'
@@ -16,6 +17,7 @@ const icons = {
   copy: 'M16 5a1 1 0 0 0-1-1H6a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1m5-8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z',
   edit: 'M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5m-3-9 3 3M9 15l1-4 8-8a2.1 2.1 0 0 1 3 3l-8 8-4 1Z',
   upload: 'M12 16V3m-5 5 5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3',
+  download: 'M12 3v13m-5-5 5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2',
   left: 'm15 6-6 6 6 6',
   right: 'm9 6 6 6-6 6',
   down: 'm6 9 6 6 6-6',
@@ -311,12 +313,14 @@ function StudyWorkspace({
   const share = useRef(split.initial)
   const dragOffset = useRef(0)
   const [editing, setEditing] = useState(false)
+  const [exportingPdf, setExportingPdf] = useState(false)
   const [pagingWithArrows, setPagingWithArrows] = useState(false)
   const [toolbarVisibility, setToolbarVisibility] = useState<'shown' | 'hidden' | 'hovered'>('shown')
   const toolbarHidden = toolbarVisibility === 'hidden'
   const toolbar = useRef<HTMLElement>(null)
   const paneScroll = useRef({ slides: { top: 0, maxTop: 0 }, notes: { top: 0, maxTop: 0 } })
   const editButton = useRef<HTMLButtonElement>(null)
+  const exportButton = useRef<HTMLButtonElement>(null)
   const reading = Boolean(notes && !editing)
 
   useLayoutEffect(() => {
@@ -450,6 +454,10 @@ function StudyWorkspace({
           <div className="toolbar-actions">
             {fileName ? <button type="button" className="btn btn-link" disabled={busy} onClick={onChooseFile} title={fileName}>{importing ? '导入中…' : '更换课件'}</button> : null}
             {reading && !demo ? <button ref={editButton} type="button" className="btn btn-link" disabled={busy} onClick={() => setEditing(true)}><Icon name="edit" />编辑讲解</button> : null}
+            {deck ? <button ref={exportButton} type="button" className="btn btn-link" disabled={busy || editing} onClick={() => {
+              setToolbarVisibility('shown')
+              setExportingPdf(true)
+            }}><Icon name="download" />导出 PDF</button> : null}
             <ThemeSelect />
           </div>
           {matchStatus ? <p className="match-status status-text" role="status">{matchStatus}</p> : null}
@@ -486,6 +494,10 @@ function StudyWorkspace({
         setToolbarVisibility('shown')
         if (event.detail === 0) requestAnimationFrame(() => toolbar.current?.focus({ preventScroll: true }))
       }}><Icon name="toolbar" />显示工具栏</button> : null}
+      {exportingPdf && deck ? <ExportDialog deck={deck} notes={notes} initialPage={current} onClose={() => {
+        setExportingPdf(false)
+        requestAnimationFrame(() => exportButton.current?.focus({ preventScroll: true }))
+      }} /> : null}
     </section>
   )
 }
