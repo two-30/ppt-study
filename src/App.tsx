@@ -7,7 +7,7 @@ import type { Deck } from './deck'
 import { examples, parseNotes, prompt, renderMarkdown } from './study-content'
 import type { Note } from './study-content'
 import { usePageSync } from './use-page-sync'
-import { addWorkspace, openWorkspaceDatabase, readWorkspaces, updateWorkspace } from './workspace-storage'
+import { addWorkspace, deleteWorkspace, openWorkspaceDatabase, readWorkspaces, updateWorkspace } from './workspace-storage'
 import type { Workspace, WorkspacePpt } from './workspace-storage'
 
 const demoNotes = new Map(examples.map((example, index) => [index + 1, example]))
@@ -85,6 +85,7 @@ export default function App() {
 
 type DeckPreview = { pptId: string; deck: Deck | null; error: string }
 type WorkspaceOperation = 'import' | 'save' | 'switch'
+type WorkspaceDialogAction = { type: 'create' } | { type: 'rename' | 'delete'; workspace: Workspace }
 
 function disposeDeck(deck: Deck | null | undefined) {
   if (deck?.format === 'pdf') void deck.destroy().catch(error => console.warn('释放 PDF 课件失败', error))
@@ -94,7 +95,7 @@ function WorkspaceApp({ database, initial }: { database: IDBDatabase; initial: W
   const [workspaces, setWorkspaces] = useState(initial)
   const [viewKey, setViewKey] = useState(initial[0]?.id ?? 'new')
   const [preview, setPreview] = useState<DeckPreview | null>(null)
-  const [creating, setCreating] = useState(false)
+  const [workspaceAction, setWorkspaceAction] = useState<WorkspaceDialogAction | null>(null)
   const [showExample, setShowExample] = useState(false)
   const [busy, setBusy] = useState<WorkspaceOperation | null>(null)
   const [saveError, setSaveError] = useState('')
@@ -140,10 +141,10 @@ function WorkspaceApp({ database, initial }: { database: IDBDatabase; initial: W
     requestAnimationFrame(() => workspaceTrigger.current?.focus({ preventScroll: true }))
   }
 
-  function showCreate(next: boolean) {
+  function showWorkspaceDialog(action: WorkspaceDialogAction | null) {
     setSaveError('')
-    setCreating(next)
-    if (!next) focusWorkspaceTrigger()
+    setWorkspaceAction(action)
+    if (!action) focusWorkspaceTrigger()
   }
 
   async function run(action: () => Promise<void>, message: string, operation: WorkspaceOperation = 'save') {
@@ -237,6 +238,26 @@ function WorkspaceApp({ database, initial }: { database: IDBDatabase; initial: W
     }, '无法切换，请重试。', 'switch')
   }
 
+  async function removeWorkspace(id: string) {
+    await deleteWorkspace(database, id)
+    setWorkspaces(rows => rows.filter(row => row.id !== id))
+    if (id === active?.id) {
+      setViewKey(workspaces[1]?.id ?? `empty:${id}`)
+      setPreview(null)
+      setLoadError('')
+    }
+  }
+
+  function submitWorkspaceAction(action: WorkspaceDialogAction, name: string) {
+    const error = { create: '无法创建，请重试。', rename: '无法重命名，请重试。', delete: '无法删除，请重试。' }[action.type]
+    void run(async () => {
+      if (action.type === 'create') await create(name)
+      else if (action.type === 'rename') await update(action.workspace.id, { name })
+      else await removeWorkspace(action.workspace.id)
+      showWorkspaceDialog(null)
+    }, error)
+  }
+
   return (
     <main className="study-app">
       <input ref={picker} type="file" accept=".pptx,.pdf" hidden onChange={importFile} />
@@ -258,6 +279,10 @@ function WorkspaceApp({ database, initial }: { database: IDBDatabase; initial: W
                     onClick={index === 0 ? undefined : () => switchWorkspace(workspace.id)}>
                     <span>{workspace.name}</span>{index === 0 ? <Icon name="check" /> : null}
                   </button>
+                  <button type="button" className="btn btn-link" aria-label={`重命名 ${workspace.name}`} disabled={Boolean(busy)}
+                    popoverTarget="workspace-switcher" popoverTargetAction="hide" onClick={() => showWorkspaceDialog({ type: 'rename', workspace })}>重命名</button>
+                  <button type="button" className="btn btn-link workspace-delete" aria-label={`删除 ${workspace.name}`} disabled={Boolean(busy)}
+                    popoverTarget="workspace-switcher" popoverTargetAction="hide" onClick={() => showWorkspaceDialog({ type: 'delete', workspace })}>删除</button>
                 </li>
               ))}
             </ul> : <button type="button" className="workspace-option" disabled={Boolean(busy)} onClick={() => {
@@ -265,22 +290,19 @@ function WorkspaceApp({ database, initial }: { database: IDBDatabase; initial: W
               focusWorkspaceTrigger()
             }}>{demo ? '期末 PPT 复习' : '示例课件'}</button>}
             <div className="workspace-popover-footer">
-              <button type="button" className="workspace-option workspace-new" popoverTarget="workspace-switcher" popoverTargetAction="hide" disabled={Boolean(busy)} onClick={() => showCreate(true)}><Icon name="plus" />新建</button>
+              <button type="button" className="workspace-option workspace-new" popoverTarget="workspace-switcher" popoverTargetAction="hide" disabled={Boolean(busy)} onClick={() => showWorkspaceDialog({ type: 'create' })}><Icon name="plus" />新建</button>
             </div>
             {switchError ? <p className="workspace-switch-error" role="alert">{switchError}</p> : null}
           </div>
         </>}
         deck={deck} fileName={ppt?.file.name} notes={notes} rawNotes={rawNotes} pages={pages} slideCount={slideCount}
         demo={demo} restoring={restoring} importing={importing} busy={Boolean(busy)}
-        loadError={loadError || currentPreview?.error || ''} saveError={creating ? '' : saveError}
+        loadError={loadError || currentPreview?.error || ''} saveError={workspaceAction ? '' : saveError}
         onChooseFile={() => picker.current?.click()} onSaveNotes={saveNotes} clearSaveError={() => setSaveError('')}
       />
-      {creating ? (
-        <CreateWorkspaceDialog busy={Boolean(busy)} error={saveError} onClose={() => showCreate(false)}
-          onSubmit={name => void run(async () => {
-            await create(name)
-            showCreate(false)
-          }, '无法创建，请重试。')} />
+      {workspaceAction ? (
+        <WorkspaceDialog action={workspaceAction} busy={Boolean(busy)} error={saveError}
+          onClose={() => showWorkspaceDialog(null)} onSubmit={name => submitWorkspaceAction(workspaceAction, name)} />
       ) : null}
     </main>
   )
@@ -551,7 +573,8 @@ function PageNav({ pages, current, onSelect }: { pages: number[]; current: numbe
   )
 }
 
-function CreateWorkspaceDialog({ error, busy, onClose, onSubmit }: {
+function WorkspaceDialog({ action, error, busy, onClose, onSubmit }: {
+  action: WorkspaceDialogAction
   error: string
   busy: boolean
   onClose: () => void
@@ -559,26 +582,43 @@ function CreateWorkspaceDialog({ error, busy, onClose, onSubmit }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const nameInput = useRef<HTMLInputElement>(null)
-  const [name, setName] = useState('')
+  const cancelButton = useRef<HTMLButtonElement>(null)
+  const [name, setName] = useState(action.type === 'rename' ? action.workspace.name : '')
   const trimmedName = name.trim()
+  const deleting = action.type === 'delete'
+  const title = { create: '新建', rename: '重命名', delete: '删除工作区' }[action.type]
+  const submitLabel = { create: '创建', rename: '保存', delete: '确认删除' }[action.type]
+  const canSubmit = !busy && (deleting || Boolean(trimmedName))
 
   useLayoutEffect(() => {
     dialog.current!.showModal()
-    nameInput.current!.focus()
+    if (nameInput.current) {
+      nameInput.current.focus()
+      nameInput.current.select()
+    } else {
+      cancelButton.current!.focus()
+    }
   }, [])
 
   return (
-    <dialog ref={dialog} aria-labelledby="dialog-title" onClose={onClose} onCancel={event => { if (busy) event.preventDefault() }}>
-      <div className="dialog-head"><h2 id="dialog-title">新建</h2><button type="button" className="icon-btn" aria-label="关闭" disabled={busy} onClick={onClose}><Icon name="close" /></button></div>
-      <form className="workspace-name-form" onSubmit={event => {
+    <dialog ref={dialog} className="workspace-dialog" aria-labelledby="dialog-title" aria-describedby={deleting ? 'workspace-delete-description' : undefined}
+      onClose={onClose} onCancel={event => { if (busy) event.preventDefault() }}>
+      <div className="dialog-head"><h2 id="dialog-title">{title}</h2><button type="button" className="icon-btn" aria-label="关闭" disabled={busy} onClick={onClose}><Icon name="close" /></button></div>
+      <form onSubmit={event => {
         event.preventDefault()
-        if (trimmedName && !busy) onSubmit(trimmedName)
+        if (canSubmit) onSubmit(trimmedName)
       }}>
-        <label htmlFor="workspace-name">名称</label>
-        <input ref={nameInput} id="workspace-name" autoComplete="off" required maxLength={80} value={name} disabled={busy} onChange={event => setName(event.target.value)} />
+        {deleting ? <p id="workspace-delete-description">删除「{action.workspace.name}」及其中的课件和讲解？此操作无法撤销。</p> :
+          <div className="workspace-name-form">
+            <label htmlFor="workspace-name">名称</label>
+            <input ref={nameInput} id="workspace-name" autoComplete="off" required maxLength={80} value={name} disabled={busy} onChange={event => setName(event.target.value)} />
+          </div>}
         <div className="dialog-foot">
           <span className="dialog-error" role="alert">{error}</span>
-          <button type="submit" className="btn btn-primary" disabled={busy || !trimmedName}>创建</button>
+          <div className="workspace-actions">
+            {deleting ? <button ref={cancelButton} type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>取消</button> : null}
+            <button type="submit" className={`btn ${deleting ? 'btn-danger' : 'btn-primary'}`} disabled={!canSubmit}>{submitLabel}</button>
+          </div>
         </div>
       </form>
     </dialog>

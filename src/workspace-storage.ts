@@ -43,6 +43,12 @@ export async function addWorkspace(database: IDBDatabase, workspace: Workspace) 
   await done
 }
 
+export async function deleteWorkspace(database: IDBDatabase, id: string) {
+  const { store, done } = writeTransaction(database)
+  store.delete(id)
+  await done
+}
+
 export async function updateWorkspace(database: IDBDatabase, id: string, changes: Partial<Omit<Workspace, 'id'>>) {
   const { store, done } = writeTransaction(database)
   const request = store.get(id)
